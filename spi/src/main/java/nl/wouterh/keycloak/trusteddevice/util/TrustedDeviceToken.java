@@ -104,10 +104,13 @@ public class TrustedDeviceToken extends JsonWebToken {
 
     TrustedDeviceCredentialModel credential = trustedDeviceCredentialProvider.getActiveCredentialById(
         realm, user, deviceToken.getId());
-    if (credential == null || !deviceToken.getSecret().equals(credential.getDeviceId())) {
+    if (credential == null || credential.getDeviceId() == null || !MessageDigest.isEqual(
+        deviceToken.getSecret().getBytes(StandardCharsets.UTF_8),
+        credential.getDeviceId().getBytes(StandardCharsets.UTF_8))) {
       return null;
     }
 
+    trustedDeviceCredentialProvider.recordLastUsed(user, credential);
     return credential;
   }
 

@@ -103,7 +103,7 @@ public class RegisterTrustedDeviceAuthenticator implements Authenticator, Requir
       return false;
     } else {
       form.setAttribute("trustedDeviceName", UserAgentParser.getDeviceName(session))
-          .setAttribute("trustedDurationDays", duration.toDays())
+          .setAttribute("trustedDurationDays", duration != null ? duration.toDays() : "")
           .setAttribute("passkeyButton", passkeyButton);
       return true;
     }
@@ -319,14 +319,14 @@ public class RegisterTrustedDeviceAuthenticator implements Authenticator, Requir
      */
     String activeAction = authSession.getClientNote(Constants.KC_ACTION);
     String actionStatus = authSession.getClientNote(Constants.KC_ACTION_STATUS);
-    if (state == "1") {
+    if ("1".equals(state)) {
       if (Strings.isNullOrEmpty(activeAction)) {
         authSession.addRequiredAction(getId());
         authSession.removeAuthNote(getId());
       } else {
         authSession.setAuthNote(getId(), "2");
       }
-    } else if (state == "2") {
+    } else if ("2".equals(state)) {
       if (Strings.isNullOrEmpty(activeAction) && "success".equals(actionStatus)) {
         authSession.addRequiredAction(getId());
         authSession.removeAuthNote(getId());

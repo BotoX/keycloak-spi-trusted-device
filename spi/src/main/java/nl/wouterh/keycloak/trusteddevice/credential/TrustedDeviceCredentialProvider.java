@@ -3,9 +3,11 @@ package nl.wouterh.keycloak.trusteddevice.credential;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.keycloak.common.util.Time;
 import org.keycloak.credential.CredentialMetadata;
@@ -16,11 +18,16 @@ import org.keycloak.credential.CredentialTypeMetadataContext;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
+import org.keycloak.sessions.AuthenticationSessionModel;
 
 public class TrustedDeviceCredentialProvider implements
     CredentialProvider<TrustedDeviceCredentialModel> {
 
+  private static final String LAST_USED_AUTH_NOTE = "trusted-device-last-used-updated";
+  private static final long LAST_USED_UPDATE_INTERVAL_SECONDS = 60L;
+
   private KeycloakSession session;
+  private final Set<String> touchedCredentialIds = new HashSet<>();
   private static final DateTimeFormatter formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
             .withZone(ZoneId.systemDefault());
 
@@ -56,16 +63,48 @@ public class TrustedDeviceCredentialProvider implements
 
   public TrustedDeviceCredentialModel getActiveCredentialById(RealmModel realm, UserModel user,
       String id) {
-    List<TrustedDeviceCredentialModel> credentials = removeExpiredCredentials(realm, user);
-    for (TrustedDeviceCredentialModel credential : credentials) {
-      if (id.equals(credential.getId())) {
-        credential.updateLastUsed();
-        user.credentialManager().updateStoredCredential(credential);
-        return credential;
-      }
+    CredentialModel stored = user.credentialManager().getStoredCredentialById(id);
+    if (stored == null || !TrustedDeviceCredentialModel.TYPE_TWOFACTOR.equals(stored.getType())) {
+      return null;
     }
 
-    return null;
+    TrustedDeviceCredentialModel credential = TrustedDeviceCredentialModel.createFromCredentialModel(stored);
+    if (credential.getExpireTime() != null && credential.getExpireTime() < Time.currentTime()) {
+      deleteCredential(realm, user, credential.getId());
+      return null;
+    }
+
+    return credential;
+  }
+
+  public void recordLastUsed(UserModel user, TrustedDeviceCredentialModel credential) {
+    if (credential == null || credential.getId() == null) {
+      return;
+    }
+
+    String credentialId = credential.getId();
+    if (touchedCredentialIds.contains(credentialId)) {
+      return;
+    }
+
+    AuthenticationSessionModel authSession = session.getContext() != null
+        ? session.getContext().getAuthenticationSession()
+        : null;
+    if (authSession != null && credentialId.equals(authSession.getAuthNote(LAST_USED_AUTH_NOTE))) {
+      touchedCredentialIds.add(credentialId);
+      return;
+    }
+
+    long now = Time.currentTime();
+    if (now - credential.getLastUsedTime() >= LAST_USED_UPDATE_INTERVAL_SECONDS) {
+      credential.updateLastUsed();
+      user.credentialManager().updateStoredCredential(credential);
+    }
+
+    touchedCredentialIds.add(credentialId);
+    if (authSession != null) {
+      authSession.setAuthNote(LAST_USED_AUTH_NOTE, credentialId);
+    }
   }
 
   @Override
@@ -108,8 +147,10 @@ public class TrustedDeviceCredentialProvider implements
 
       TrustedDeviceCredentialModel deviceIdModel = TrustedDeviceCredentialModel.createFromCredentialModel(credentialModel);
 
-      properties.add(new CredentialMetadata.LocalizedMessage("expires",
-          new String[] { formatter.format(Instant.ofEpochSecond(deviceIdModel.getExpireTime())) }));
+      if (deviceIdModel.getExpireTime() != null) {
+        properties.add(new CredentialMetadata.LocalizedMessage("expires",
+            new String[] { formatter.format(Instant.ofEpochSecond(deviceIdModel.getExpireTime())) }));
+      }
       properties.add(new CredentialMetadata.LocalizedMessage("lastAccessedOn",
           new String[] { formatter.format(Instant.ofEpochSecond(deviceIdModel.getLastUsedTime())) }));
 
